@@ -57,6 +57,57 @@ describe("runProcess", () => {
 
     assert.equal(res.exitCode, 0);
     assert.equal(res.stdout, "COVSCOUT");
+    assert.equal(res.truncated, false);
+  });
+
+  it("passes custom env variables through to the child process", async () => {
+    const res = await runProcess(
+      process.execPath,
+      ["-e", "process.stdout.write(process.env.COVSCOUT_TEST_VAR ?? 'missing');"],
+      { env: { COVSCOUT_TEST_VAR: "passed-through" } },
+    );
+
+    assert.equal(res.exitCode, 0);
+    assert.equal(res.stdout, "passed-through");
+    assert.equal(res.truncated, false);
+  });
+
+  it("caps output per stream, sets truncated: true, and keeps the tail without throwing", async () => {
+    // Emit 200 bytes across multiple chunks with a 32-byte cap on stdout.
+    const resOut = await runProcess(
+      process.execPath,
+      [
+        "-e",
+        "for (let i = 0; i < 10; i++) process.stdout.write(String(i).repeat(20)); process.stdout.write('TAIL_END_MARKER!');",
+      ],
+      { maxOutputBytes: 32 },
+    );
+
+    assert.equal(resOut.exitCode, 0);
+    assert.equal(resOut.truncated, true);
+    assert.equal(Buffer.byteLength(resOut.stdout, "utf8"), 32);
+    assert.equal(resOut.stdout, "9999999999999999TAIL_END_MARKER!");
+
+    // Emit over-cap output on stderr in a single write.
+    const resErr = await runProcess(
+      process.execPath,
+      ["-e", "process.stderr.write('A'.repeat(100) + 'ERR_TAIL');"],
+      { maxOutputBytes: 16 },
+    );
+
+    assert.equal(resErr.exitCode, 0);
+    assert.equal(resErr.truncated, true);
+    assert.equal(resErr.stderr, "AAAAAAAAERR_TAIL");
+
+    // Output exactly at the cap is not marked truncated.
+    const resExact = await runProcess(
+      process.execPath,
+      ["-e", "process.stdout.write('0123456789abcdef');"],
+      { maxOutputBytes: 16 },
+    );
+    assert.equal(resExact.exitCode, 0);
+    assert.equal(resExact.truncated, false);
+    assert.equal(resExact.stdout, "0123456789abcdef");
   });
 
   it("rejects on non-existent command and invalid timeoutMs", async () => {

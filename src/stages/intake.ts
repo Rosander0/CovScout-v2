@@ -4,8 +4,14 @@ import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { CommitCountSchema, type StageStatus } from "../artifacts/schemas.ts";
 import { defaultArtifactRegistry } from "../artifacts/store.ts";
-import { CHURN_MAX_COMMITS } from "../config/limits.ts";
-import { runProcess } from "../process/run.ts";
+import {
+  CHURN_MAX_COMMITS,
+  DEFAULT_BUILD_TIMEOUT_MINUTES,
+  DEFAULT_TOP,
+  GIT_CLONE_TIMEOUT_MS,
+  GIT_QUICK_TIMEOUT_MS,
+} from "../config/limits.ts";
+import { runProcess, type RunResult } from "../process/run.ts";
 import type { StageContext } from "./registry.ts";
 
 export const BuildSystemSchema = z.object({
@@ -126,6 +132,17 @@ export function detectBuildSystem(
   return { buildSystem };
 }
 
+const GIT_NON_INTERACTIVE_ENV: NodeJS.ProcessEnv = {
+  GIT_TERMINAL_PROMPT: "0",
+  // On Windows, Git Credential Manager ignores GIT_TERMINAL_PROMPT unless GCM_INTERACTIVE=never.
+  GCM_INTERACTIVE: "never",
+  GIT_ASKPASS: "",
+};
+
+function runGit(args: readonly string[], timeoutMs: number): Promise<RunResult> {
+  return runProcess("git", args, { timeoutMs, env: GIT_NON_INTERACTIVE_ENV });
+}
+
 export async function runIntakeStage(ctx: StageContext): Promise<StageStatus> {
   const fail = (reason: string): StageStatus => {
     const reasons = [reason];
@@ -144,13 +161,16 @@ export async function runIntakeStage(ctx: StageContext): Promise<StageStatus> {
   }
 
   const options = {
-    top: ctx.options?.top ?? 5,
-    buildTimeoutMinutes: ctx.options?.buildTimeoutMinutes ?? 15,
+    top: ctx.options?.top ?? DEFAULT_TOP,
+    buildTimeoutMinutes: ctx.options?.buildTimeoutMinutes ?? DEFAULT_BUILD_TIMEOUT_MINUTES,
     history: ctx.options?.history ?? false,
   };
 
   try {
-    const gitVersion = await runProcess("git", ["--version"]);
+    const gitVersion = await runGit(["--version"], GIT_QUICK_TIMEOUT_MS);
+    if (gitVersion.timedOut) {
+      return fail(`git --version timed out after ${GIT_QUICK_TIMEOUT_MS}ms`);
+    }
     if (gitVersion.exitCode !== 0) {
       const detail = gitVersion.stderr.trim() || `exit code ${String(gitVersion.exitCode)}`;
       return fail(`git is not available: ${detail}`);
@@ -158,6 +178,11 @@ export async function runIntakeStage(ctx: StageContext): Promise<StageStatus> {
   } catch (err: unknown) {
     const detail = err instanceof Error ? err.message : String(err);
     return fail(`git is not available: ${detail}`);
+  }
+
+  const clonePath = resolve(ctx.workdir, "repo");
+  if (existsSync(clonePath)) {
+    return fail(`Clone destination already exists and will not be overwritten: "${clonePath}"`);
   }
 
   const source = classifyRepoSource(repoInput);
@@ -173,14 +198,20 @@ export async function runIntakeStage(ctx: StageContext): Promise<StageStatus> {
       return fail(`Repository path is not a directory: "${repoInput}"`);
     }
 
-    const bareCheck = await runProcess("git", ["-C", resolvedInput, "rev-parse", "--is-bare-repository"]);
+    const bareCheck = await runGit(["-C", resolvedInput, "rev-parse", "--is-bare-repository"], GIT_QUICK_TIMEOUT_MS);
+    if (bareCheck.timedOut) {
+      return fail(`git rev-parse timed out after ${GIT_QUICK_TIMEOUT_MS}ms`);
+    }
     if (bareCheck.exitCode !== 0) {
       return fail(`Directory is not a git repository: "${repoInput}"`);
     }
 
     const isBare = bareCheck.stdout.trim() === "true";
     if (!isBare) {
-      const topLevelRes = await runProcess("git", ["-C", resolvedInput, "rev-parse", "--show-toplevel"]);
+      const topLevelRes = await runGit(["-C", resolvedInput, "rev-parse", "--show-toplevel"], GIT_QUICK_TIMEOUT_MS);
+      if (topLevelRes.timedOut) {
+        return fail(`git rev-parse --show-toplevel timed out after ${GIT_QUICK_TIMEOUT_MS}ms`);
+      }
       if (
         topLevelRes.exitCode !== 0 ||
         topLevelRes.stdout.trim().length === 0 ||
@@ -189,7 +220,13 @@ export async function runIntakeStage(ctx: StageContext): Promise<StageStatus> {
         return fail(`Directory is not a git repository: "${repoInput}"`);
       }
 
-      const statusRes = await runProcess("git", ["-C", resolvedInput, "status", "--porcelain"]);
+      const statusRes = await runGit(["-C", resolvedInput, "status", "--porcelain"], GIT_QUICK_TIMEOUT_MS);
+      if (statusRes.timedOut) {
+        return fail(`git status timed out after ${GIT_QUICK_TIMEOUT_MS}ms`);
+      }
+      if (statusRes.truncated) {
+        degradedReasons.push("git status output was truncated");
+      }
       if (statusRes.exitCode === 0 && statusRes.stdout.trim().length > 0) {
         degradedReasons.push("analysis uses committed state only");
       }
@@ -200,28 +237,36 @@ export async function runIntakeStage(ctx: StageContext): Promise<StageStatus> {
   }
 
   mkdirSync(ctx.workdir, { recursive: true });
-  const clonePath = resolve(ctx.workdir, "repo");
 
-  const cloneRes = await runProcess("git", [
-    "clone",
-    "--depth",
-    String(CHURN_MAX_COMMITS),
-    cloneSource,
-    clonePath,
-  ]);
+  const cloneRes = await runGit(
+    ["clone", "--depth", String(CHURN_MAX_COMMITS), "--", cloneSource, clonePath],
+    GIT_CLONE_TIMEOUT_MS,
+  );
+  if (cloneRes.timedOut) {
+    return fail(`git clone timed out after ${GIT_CLONE_TIMEOUT_MS}ms`);
+  }
   if (cloneRes.exitCode !== 0) {
     const detail = cloneRes.stderr.trim() || `exit code ${String(cloneRes.exitCode)}`;
     return fail(`git clone failed: ${detail}`);
   }
+  if (cloneRes.truncated) {
+    degradedReasons.push("git clone output was truncated");
+  }
 
-  const headRes = await runProcess("git", ["-C", clonePath, "rev-parse", "HEAD"]);
+  const headRes = await runGit(["-C", clonePath, "rev-parse", "HEAD"], GIT_QUICK_TIMEOUT_MS);
+  if (headRes.timedOut) {
+    return fail(`git rev-parse HEAD timed out after ${GIT_QUICK_TIMEOUT_MS}ms`);
+  }
   const headCommit = headRes.stdout.trim();
   if (headRes.exitCode !== 0 || headCommit.length === 0) {
     const detail = headRes.stderr.trim() || "repository has no HEAD commit";
     return fail(`Failed to resolve HEAD commit in clone: ${detail}`);
   }
 
-  const countRes = await runProcess("git", ["-C", clonePath, "rev-list", "--count", "HEAD"]);
+  const countRes = await runGit(["-C", clonePath, "rev-list", "--count", "HEAD"], GIT_QUICK_TIMEOUT_MS);
+  if (countRes.timedOut) {
+    return fail(`git rev-list --count HEAD timed out after ${GIT_QUICK_TIMEOUT_MS}ms`);
+  }
   const commitCount = Number.parseInt(countRes.stdout.trim(), 10);
   if (countRes.exitCode !== 0 || !Number.isInteger(commitCount) || commitCount < 0) {
     const detail = countRes.stderr.trim() || `unexpected output "${countRes.stdout.trim()}"`;

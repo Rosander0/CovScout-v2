@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
@@ -419,6 +421,140 @@ describe("intake stage", () => {
       assert.equal(dumped.data.language, "java");
       assert.equal(dumped.data.buildSystem.kind, "maven");
       assert.equal(existsSync(join(workdir, "repo")), true, "--stage mode must not delete clone");
+    } finally {
+      rmTree(repo);
+      rmTree(workdir);
+    }
+  });
+
+  // Regression test #15: intake run twice into the same workdir (existing clone must be refused, never deleted)
+  it("regression #15: refuses to run intake twice into the same workdir and leaves existing clone untouched", async () => {
+    const repo = await createGitFixtureRepo({ "pom.xml": "<project/>" }, 2);
+    const workdir = mkdtempSync(join(tmpdir(), "covscout-reg15-"));
+
+    try {
+      const ctx1 = createStageContext("intake", workdir, defaultArtifactRegistry, {
+        repoInput: repo,
+        options: { top: 5, buildTimeoutMinutes: 15, history: false },
+      });
+      const res1 = await runIntakeStage(ctx1);
+      assert.equal(res1.status, "ok");
+
+      const cloneDir = resolve(workdir, "repo");
+      const sentinelPath = join(cloneDir, "sentinel.txt");
+      writeFileSync(sentinelPath, "first-clone-content", "utf8");
+
+      const ctx2 = createStageContext("intake", workdir, defaultArtifactRegistry, {
+        repoInput: repo,
+        options: { top: 5, buildTimeoutMinutes: 15, history: false },
+      });
+      const res2 = await runIntakeStage(ctx2);
+      assert.equal(res2.status, "failed");
+      assert.ok(
+        res2.reasons.some((r) => r.includes(cloneDir)),
+        `expected failure reason to name ${cloneDir}, got ${JSON.stringify(res2.reasons)}`,
+      );
+
+      assert.equal(existsSync(sentinelPath), true, "existing clone contents must remain untouched");
+      assert.equal(readFileSync(sentinelPath, "utf8"), "first-clone-content");
+    } finally {
+      rmTree(repo);
+      rmTree(workdir);
+    }
+  });
+
+  // Regression test #16: git hanging on a credential prompt (must fail fast)
+  it("regression #16: clone of a URL requiring credentials (HTTP 401) fails fast without hanging", async () => {
+    const workdir = mkdtempSync(join(tmpdir(), "covscout-reg16-"));
+    const server = createServer((_req, res) => {
+      res.writeHead(401, { "WWW-Authenticate": 'Basic realm="covscout-test"' });
+      res.end("Unauthorized");
+    });
+
+    await new Promise<void>((resolveListen) => {
+      server.listen(0, "127.0.0.1", () => resolveListen());
+    });
+
+    try {
+      const { port } = server.address() as AddressInfo;
+      const authUrl = `http://127.0.0.1:${port}/private/repo.git`;
+      const startMs = Date.now();
+
+      const ctx = createStageContext("intake", workdir, defaultArtifactRegistry, {
+        repoInput: authUrl,
+        options: { top: 5, buildTimeoutMinutes: 15, history: false },
+      });
+      const res = await runIntakeStage(ctx);
+      const elapsedMs = Date.now() - startMs;
+
+      assert.equal(res.status, "failed");
+      assert.ok(elapsedMs < 15_000, `expected fast failure on 401 auth prompt, took ${elapsedMs}ms`);
+      assert.ok(
+        res.reasons.some((r) => /git clone failed/i.test(r)),
+        `expected clear clone failure reason, got ${JSON.stringify(res.reasons)}`,
+      );
+      const env = readArtifact<IntakeData>(workdir, "intake");
+      assert.equal(env.status, "failed");
+    } finally {
+      await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+      rmTree(workdir);
+    }
+  });
+
+  // Regression test #17: clone left behind when intake fails after cloning in a full run
+  it("regression #17: full run on git repo with no build file exits 2 and deletes <workdir>/repo", async () => {
+    const repo = await createGitFixtureRepo({ "README.md": "# no build system here\n" }, 2);
+    const workdir = mkdtempSync(join(tmpdir(), "covscout-reg17-"));
+
+    try {
+      let stderr = "";
+      const code = await runCli([repo, "--workdir", workdir], {
+        io: {
+          stdout: () => {},
+          stderr: (s) => {
+            stderr += s;
+          },
+        },
+      });
+
+      assert.equal(code, EXIT_CODES.FAILED);
+      assert.match(stderr, /no supported build system/i);
+      assert.equal(existsSync(join(workdir, "artifacts", "intake.json")), true);
+      assert.equal(
+        existsSync(join(workdir, "repo")),
+        false,
+        "clone created by intake must be deleted when intake fails after cloning in a full run",
+      );
+    } finally {
+      rmTree(repo);
+      rmTree(workdir);
+    }
+  });
+
+  it("safety: pre-existing <workdir>/repo/keep.txt survives a failing full run untouched", async () => {
+    const repo = await createGitFixtureRepo({ "pom.xml": "<project/>" }, 2);
+    const workdir = mkdtempSync(join(tmpdir(), "covscout-keep-"));
+    const existingRepoDir = join(workdir, "repo");
+    const keepFile = join(existingRepoDir, "keep.txt");
+
+    try {
+      mkdirSync(existingRepoDir, { recursive: true });
+      writeFileSync(keepFile, "do not delete me", "utf8");
+
+      let stderr = "";
+      const code = await runCli([repo, "--workdir", workdir], {
+        io: {
+          stdout: () => {},
+          stderr: (s) => {
+            stderr += s;
+          },
+        },
+      });
+
+      assert.equal(code, EXIT_CODES.FAILED);
+      assert.ok(stderr.includes(resolve(existingRepoDir)), `expected path in stderr, got: ${stderr}`);
+      assert.equal(existsSync(keepFile), true, "pre-existing <workdir>/repo/keep.txt must survive");
+      assert.equal(readFileSync(keepFile, "utf8"), "do not delete me");
     } finally {
       rmTree(repo);
       rmTree(workdir);

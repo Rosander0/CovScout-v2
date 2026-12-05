@@ -1,10 +1,12 @@
 import { spawn } from "node:child_process";
+import { PROCESS_OUTPUT_MAX_BYTES } from "../config/limits.ts";
 
 export interface RunOptions {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
   stdin?: string;
+  maxOutputBytes?: number;
 }
 
 export interface RunResult {
@@ -12,8 +14,60 @@ export interface RunResult {
   signal: NodeJS.Signals | null;
   stdout: string;
   stderr: string;
+  truncated: boolean;
   timedOut: boolean;
   durationMs: number;
+}
+
+class TailBuffer {
+  private readonly maxBytes: number;
+  private chunks: Buffer[] = [];
+  private totalBytes = 0;
+  truncated = false;
+
+  constructor(maxBytes: number) {
+    this.maxBytes = maxBytes;
+  }
+
+  append(chunk: Buffer): void {
+    if (chunk.length === 0) return;
+
+    if (chunk.length >= this.maxBytes) {
+      if (this.totalBytes > 0 || chunk.length > this.maxBytes) {
+        this.truncated = true;
+      }
+      this.chunks = [chunk.subarray(chunk.length - this.maxBytes)];
+      this.totalBytes = this.maxBytes;
+      return;
+    }
+
+    this.chunks.push(chunk);
+    this.totalBytes += chunk.length;
+
+    if (this.totalBytes > this.maxBytes) {
+      this.truncated = true;
+      let excess = this.totalBytes - this.maxBytes;
+      let headIdx = 0;
+      while (headIdx < this.chunks.length && excess > 0) {
+        const first = this.chunks[headIdx]!;
+        if (first.length <= excess) {
+          excess -= first.length;
+          headIdx++;
+        } else {
+          this.chunks[headIdx] = first.subarray(excess);
+          excess = 0;
+        }
+      }
+      if (headIdx > 0) {
+        this.chunks = this.chunks.slice(headIdx);
+      }
+      this.totalBytes = this.maxBytes;
+    }
+  }
+
+  toString(): string {
+    return Buffer.concat(this.chunks, this.totalBytes).toString("utf8");
+  }
 }
 
 const WIN_BATCH_RE = /\.(cmd|bat)$/i;
@@ -57,16 +111,22 @@ export function runProcess(
   args: readonly string[] = [],
   options: RunOptions = {},
 ): Promise<RunResult> {
-  const { cwd, env, timeoutMs, stdin } = options;
+  const { cwd, env, timeoutMs, stdin, maxOutputBytes = PROCESS_OUTPUT_MAX_BYTES } = options;
 
   if (timeoutMs !== undefined && (!Number.isFinite(timeoutMs) || timeoutMs <= 0)) {
     return Promise.reject(new RangeError(`timeoutMs must be a positive finite number, got ${String(timeoutMs)}`));
   }
+  if (!Number.isInteger(maxOutputBytes) || maxOutputBytes < 1) {
+    return Promise.reject(
+      new RangeError(`maxOutputBytes must be a positive integer, got ${String(maxOutputBytes)}`),
+    );
+  }
 
   const startMs = Date.now();
   const isWinBatch = process.platform === "win32" && WIN_BATCH_RE.test(command);
+  const mergedEnv = env !== undefined ? { ...process.env, ...env } : process.env;
 
-  const spawnCmd = isWinBatch ? (process.env["ComSpec"] ?? "cmd.exe") : command;
+  const spawnCmd = isWinBatch ? (mergedEnv["ComSpec"] ?? process.env["ComSpec"] ?? "cmd.exe") : command;
   const spawnArgs = isWinBatch
     ? ["/d", "/s", "/c", buildWindowsCmdLine(command, args)]
     : [...args];
@@ -74,24 +134,24 @@ export function runProcess(
   return new Promise<RunResult>((resolve, reject) => {
     const child = spawn(spawnCmd, spawnArgs, {
       cwd,
-      env,
+      env: mergedEnv,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
       windowsVerbatimArguments: isWinBatch,
       detached: process.platform !== "win32",
     });
 
-    const stdoutChunks: Buffer[] = [];
-    const stderrChunks: Buffer[] = [];
+    const stdoutBuf = new TailBuffer(maxOutputBytes);
+    const stderrBuf = new TailBuffer(maxOutputBytes);
     let timedOut = false;
     let settled = false;
 
     child.stdout.on("data", (chunk: Buffer) => {
-      stdoutChunks.push(chunk);
+      stdoutBuf.append(chunk);
     });
 
     child.stderr.on("data", (chunk: Buffer) => {
-      stderrChunks.push(chunk);
+      stderrBuf.append(chunk);
     });
 
     let timer: NodeJS.Timeout | undefined;
@@ -129,8 +189,9 @@ export function runProcess(
       resolve({
         exitCode,
         signal,
-        stdout: Buffer.concat(stdoutChunks).toString("utf8"),
-        stderr: Buffer.concat(stderrChunks).toString("utf8"),
+        stdout: stdoutBuf.toString(),
+        stderr: stderrBuf.toString(),
+        truncated: stdoutBuf.truncated || stderrBuf.truncated,
         timedOut,
         durationMs: Date.now() - startMs,
       });

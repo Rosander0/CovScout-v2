@@ -87,14 +87,48 @@ describe("CLI argument parsing and execution", () => {
       const res = await runProcess(process.execPath, [
         "src/cli.ts",
         "--stage",
-        "rank",
+        "coverage",
         "--workdir",
         workdir,
       ]);
 
       assert.equal(res.exitCode, EXIT_CODES.FAILED);
       assert.match(res.stderr, /not implemented/i);
-      assert.match(res.stderr, /rank/);
+      assert.match(res.stderr, /coverage/);
+    } finally {
+      rmSync(workdir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects --stage intake without <repo> with exit 64 and accepts --stage coverage without <repo>", async () => {
+    const workdir = mkdtempSync(join(tmpdir(), "covscout-stage-repo-"));
+    try {
+      const capIntake = createCapturedIO();
+      const intakeCode = await runCli(["--stage", "intake", "--workdir", workdir], {
+        io: capIntake.io,
+      });
+      assert.equal(intakeCode, EXIT_CODES.USAGE);
+      assert.match(capIntake.getStderr(), /<repo>/);
+
+      const parsedCoverage = parseCliArgs(["--stage", "coverage", "--workdir", workdir]);
+      assert.equal(parsedCoverage.stage, "coverage");
+      assert.equal(parsedCoverage.repo, undefined);
+
+      let reachedStage = false;
+      const capCov = createCapturedIO();
+      const covCode = await runCli(["--stage", "coverage", "--workdir", workdir], {
+        io: capCov.io,
+        getStage: (stage) => ({
+          ...getStageSpec(stage),
+          run: async (ctx) => {
+            reachedStage = true;
+            return getStageSpec(stage).run(ctx);
+          },
+        }),
+      });
+      assert.equal(reachedStage, true);
+      assert.equal(covCode, EXIT_CODES.FAILED);
+      assert.match(capCov.getStderr(), /not implemented/i);
     } finally {
       rmSync(workdir, { recursive: true, force: true });
     }
@@ -107,7 +141,7 @@ describe("CLI argument parsing and execution", () => {
       registry.register("intake", z.object({ repo: z.string() }));
 
       const capOk = createCapturedIO();
-      const okCode = await runCli(["--workdir", workdir, "--dump", "--stage", "intake"], {
+      const okCode = await runCli(["demo-repo", "--workdir", workdir, "--dump", "--stage", "intake"], {
         io: capOk.io,
         registry,
         getStage: (stage) => ({
@@ -131,7 +165,7 @@ describe("CLI argument parsing and execution", () => {
       assert.equal(dumped.data.repo, "demo");
 
       const capDeg = createCapturedIO();
-      const degCode = await runCli(["--stage", "intake", "--workdir", workdir], {
+      const degCode = await runCli(["demo-repo", "--stage", "intake", "--workdir", workdir], {
         io: capDeg.io,
         registry,
         getStage: (stage) => ({

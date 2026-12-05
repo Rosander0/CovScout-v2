@@ -12,6 +12,7 @@ import {
   readArtifact,
   type ArtifactRegistry,
 } from "./artifacts/store.ts";
+import { DEFAULT_BUILD_TIMEOUT_MINUTES, DEFAULT_TOP } from "./config/limits.ts";
 import {
   createStageContext,
   getStageSpec,
@@ -57,8 +58,8 @@ function parsePositiveInt(flag: string, raw: string): number {
 
 export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   let repo: string | undefined;
-  let top = 5;
-  let buildTimeoutMinutes = 15;
+  let top = DEFAULT_TOP;
+  let buildTimeoutMinutes = DEFAULT_BUILD_TIMEOUT_MINUTES;
   let history = false;
   let stage: StageName | undefined;
   let workdir: string | undefined;
@@ -149,6 +150,9 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   if (stage !== undefined) {
     if (workdir === undefined) {
       throw new CliUsageError("--workdir <dir> is required when using --stage <name>");
+    }
+    if (stage === "intake" && repo === undefined) {
+      throw new CliUsageError("<repo> is required when using --stage intake");
     }
   } else {
     if (dump) {

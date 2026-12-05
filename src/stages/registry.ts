@@ -10,6 +10,7 @@ import {
   type ArtifactEnvelope,
   type ArtifactRegistry,
 } from "../artifacts/store.ts";
+import { runIntakeStage } from "./intake.ts";
 
 export interface StageSpec {
   readonly name: StageName;
@@ -32,9 +33,22 @@ export class StageAccessError extends Error {
   }
 }
 
+export interface StageOptions {
+  readonly top: number;
+  readonly buildTimeoutMinutes: number;
+  readonly history: boolean;
+}
+
+export interface StageContextInput {
+  readonly repoInput?: string;
+  readonly options?: StageOptions;
+}
+
 export interface StageContext {
   readonly stage: StageName;
   readonly workdir: string;
+  readonly repoInput?: string;
+  readonly options?: StageOptions;
   read<T = unknown>(artifactName: ArtifactName): ArtifactEnvelope<T>;
   write<T>(artifactName: ArtifactName, envelope: ArtifactEnvelope<T>): ArtifactEnvelope<T>;
 }
@@ -52,7 +66,7 @@ export const STAGE_REGISTRY: Readonly<Record<StageName, StageSpec>> = {
     reads: [],
     writesArtifact: "intake",
     writesDescription: ["intake.json"],
-    run: makeStubRunner("intake"),
+    run: runIntakeStage,
   },
   coverage: {
     name: "coverage",
@@ -106,12 +120,15 @@ export function createStageContext(
   stage: StageName,
   workdir: string,
   registry: ArtifactRegistry = defaultArtifactRegistry,
+  input?: StageContextInput,
 ): StageContext {
   const spec = getStageSpec(stage);
 
-  return {
+  const ctx: StageContext = {
     stage,
     workdir,
+    ...(input?.repoInput !== undefined ? { repoInput: input.repoInput } : {}),
+    ...(input?.options !== undefined ? { options: input.options } : {}),
     read<T = unknown>(artifactName: ArtifactName): ArtifactEnvelope<T> {
       if (!spec.reads.includes(artifactName)) {
         throw new StageAccessError(stage, artifactName, "read", spec.reads);
@@ -126,4 +143,5 @@ export function createStageContext(
       return writeArtifact<T>(workdir, artifactName, envelope, registry);
     },
   };
+  return ctx;
 }

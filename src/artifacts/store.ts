@@ -7,16 +7,23 @@ import {
   StageStatusValueSchema,
   type ArtifactName,
   type StageName,
-  type StageStatusValue,
 } from "./schemas.ts";
 
-export interface ArtifactEnvelope<T = unknown> {
-  schemaVersion: 1;
-  stage: StageName;
-  status: StageStatusValue;
-  reasons: string[];
-  data: T;
-}
+export type ArtifactEnvelope<T = unknown> =
+  | {
+      schemaVersion: 1;
+      stage: StageName;
+      status: "ok" | "degraded";
+      reasons: string[];
+      data: T;
+    }
+  | {
+      schemaVersion: 1;
+      stage: StageName;
+      status: "failed";
+      reasons: string[];
+      data?: T;
+    };
 
 export interface ValidationIssue {
   path: string;
@@ -43,7 +50,7 @@ export function createEnvelopeSchema<T extends z.ZodType>(dataSchema: T) {
       stage: StageNameSchema,
       status: StageStatusValueSchema,
       reasons: z.array(z.string().min(1)),
-      data: dataSchema,
+      data: dataSchema.optional(),
     })
     .superRefine((val, ctx) => {
       if ((val.status === "degraded" || val.status === "failed") && val.reasons.length === 0) {
@@ -51,6 +58,13 @@ export function createEnvelopeSchema<T extends z.ZodType>(dataSchema: T) {
           code: "custom",
           path: ["reasons"],
           message: `reasons must be non-empty when status is "${val.status}"`,
+        });
+      }
+      if (val.status !== "failed" && val.data === undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["data"],
+          message: `data is required when status is "${val.status}"`,
         });
       }
     });

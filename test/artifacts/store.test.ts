@@ -39,6 +39,7 @@ describe("artifact store", () => {
 
       const loaded = readArtifact<z.infer<typeof ChurnDataSchema>>(workdir, "churn", registry);
       assert.deepEqual(loaded, written);
+      assert.equal(loaded.status, "ok");
       assert.equal(loaded.data.counts["java:src/Foo.java#Foo"], 0);
     } finally {
       rmSync(workdir, { recursive: true, force: true });
@@ -127,6 +128,73 @@ describe("artifact store", () => {
       if (existsSync(artifactsDir(workdir))) {
         assert.deepEqual(readdirSync(artifactsDir(workdir)), []);
       }
+    } finally {
+      rmSync(workdir, { recursive: true, force: true });
+    }
+  });
+
+  it("allows failed envelopes to omit data and still requires data for ok/degraded", () => {
+    const workdir = mkdtempSync(join(tmpdir(), "covscout-failed-env-"));
+    try {
+      const registry = new ArtifactRegistry();
+      registry.register("intake", z.object({ ok: z.boolean() }));
+
+      const written = writeArtifact(
+        workdir,
+        "intake",
+        {
+          schemaVersion: 1,
+          stage: "intake",
+          status: "failed",
+          reasons: ["something broke"],
+        },
+        registry,
+      );
+      const loaded = readArtifact(workdir, "intake", registry);
+      assert.deepEqual(loaded, written);
+      assert.equal(loaded.status, "failed");
+      assert.equal(loaded.data, undefined);
+
+      assert.throws(
+        () =>
+          writeArtifact(
+            workdir,
+            "intake",
+            {
+              schemaVersion: 1,
+              stage: "intake",
+              status: "ok",
+              reasons: [],
+            } as unknown as Parameters<typeof writeArtifact>[2],
+            registry,
+          ),
+        (err: unknown) => {
+          assert.ok(err instanceof ArtifactValidationError);
+          assert.match(err.message, /intake\.json/);
+          assert.match(err.message, /data/);
+          return true;
+        },
+      );
+    } finally {
+      rmSync(workdir, { recursive: true, force: true });
+    }
+  });
+
+  it("throws an error naming the artifact and workdir when reading a missing artifact", () => {
+    const workdir = mkdtempSync(join(tmpdir(), "covscout-missing-art-"));
+    try {
+      const registry = new ArtifactRegistry();
+      registry.register("units", z.object({ ok: z.boolean() }));
+
+      assert.throws(
+        () => readArtifact(workdir, "units", registry),
+        (err: unknown) => {
+          assert.ok(err instanceof Error);
+          assert.ok(err.message.includes("units"), `expected artifact name in "${err.message}"`);
+          assert.ok(err.message.includes(workdir), `expected workdir in "${err.message}"`);
+          return true;
+        },
+      );
     } finally {
       rmSync(workdir, { recursive: true, force: true });
     }

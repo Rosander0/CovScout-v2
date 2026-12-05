@@ -1,4 +1,6 @@
-import { resolve } from "node:path";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   STAGE_NAMES,
@@ -53,17 +55,6 @@ function parsePositiveInt(flag: string, raw: string): number {
   return n;
 }
 
-function parsePositiveNumber(flag: string, raw: string): number {
-  if (raw.trim().length === 0) {
-    throw new CliUsageError(`Invalid value for ${flag}: "${raw}" (expected a positive number)`);
-  }
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n <= 0) {
-    throw new CliUsageError(`Invalid value for ${flag}: "${raw}" (expected a positive number)`);
-  }
-  return n;
-}
-
 export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   let repo: string | undefined;
   let top = 5;
@@ -105,7 +96,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
         }
         case "--build-timeout": {
           const { value, nextIdx } = takeValue(flag, inlineVal, i);
-          buildTimeoutMinutes = parsePositiveNumber(flag, value);
+          buildTimeoutMinutes = parsePositiveInt(flag, value);
           i = nextIdx;
           break;
         }
@@ -189,6 +180,7 @@ export interface RunCliDeps {
   io?: CliIO;
   registry?: ArtifactRegistry;
   getStage?: (stage: StageName) => StageSpec;
+  removeDir?: (path: string) => void;
 }
 
 const defaultIO: CliIO = {
@@ -200,6 +192,8 @@ export async function runCli(argv: readonly string[], deps: RunCliDeps = {}): Pr
   const io = deps.io ?? defaultIO;
   const registry = deps.registry ?? defaultArtifactRegistry;
   const resolveStage = deps.getStage ?? getStageSpec;
+  const removeDir =
+    deps.removeDir ?? ((p: string) => rmSync(p, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
   let args: ParsedCliArgs;
   try {
@@ -212,10 +206,19 @@ export async function runCli(argv: readonly string[], deps: RunCliDeps = {}): Pr
     throw err;
   }
 
+  const stageInput = {
+    ...(args.repo !== undefined ? { repoInput: args.repo } : {}),
+    options: {
+      top: args.top,
+      buildTimeoutMinutes: args.buildTimeoutMinutes,
+      history: args.history,
+    },
+  };
+
   if (args.stage !== undefined) {
     const workdir = args.workdir!;
     const spec = resolveStage(args.stage);
-    const ctx = createStageContext(args.stage, workdir, registry);
+    const ctx = createStageContext(args.stage, workdir, registry, stageInput);
 
     try {
       const result = await spec.run(ctx);
@@ -246,16 +249,60 @@ export async function runCli(argv: readonly string[], deps: RunCliDeps = {}): Pr
     }
   }
 
-  // Full pipeline execution starts in later tasks; delegate to intake stub for now.
-  const intakeSpec = resolveStage("intake");
-  const workdir = args.workdir ?? process.cwd();
-  const ctx = createStageContext("intake", workdir, registry);
-  const result = await intakeSpec.run(ctx);
-  if (result.status === "failed") {
-    io.stderr(`Pipeline failed: ${result.reasons.join("; ")}\n`);
-    return EXIT_CODES.FAILED;
+  // Full pipeline run: clean up <workdir>/repo in finally if a stage fails after intake creates it.
+  const workdir = args.workdir ?? mkdtempSync(join(tmpdir(), "covscout-"));
+  const expectedClonePath = resolve(workdir, "repo");
+  const cloneExistedBeforeIntake = existsSync(expectedClonePath);
+  let cloneCreatedByIntake = false;
+  let pipelineFailed = false;
+  let pipelineDegraded = false;
+
+  try {
+    for (const stageName of STAGE_NAMES) {
+      const spec = resolveStage(stageName);
+      const ctx = createStageContext(stageName, workdir, registry, stageInput);
+
+      try {
+        const result = await spec.run(ctx);
+        if (stageName === "intake" && !cloneExistedBeforeIntake && existsSync(expectedClonePath)) {
+          cloneCreatedByIntake = true;
+        }
+
+        if (result.status === "failed") {
+          pipelineFailed = true;
+          io.stderr(`Pipeline failed at stage "${stageName}": ${result.reasons.join("; ")}\n`);
+          return EXIT_CODES.FAILED;
+        }
+
+        if (result.status === "degraded") {
+          pipelineDegraded = true;
+          io.stderr(`Stage "${stageName}" degraded: ${result.reasons.join("; ")}\n`);
+        }
+      } catch (err: unknown) {
+        if (stageName === "intake" && !cloneExistedBeforeIntake && existsSync(expectedClonePath)) {
+          cloneCreatedByIntake = true;
+        }
+        pipelineFailed = true;
+        const msg = err instanceof Error ? err.message : String(err);
+        io.stderr(`Pipeline failed at stage "${stageName}": ${msg}\n`);
+        return EXIT_CODES.FAILED;
+      }
+    }
+
+    return pipelineDegraded ? EXIT_CODES.DEGRADED : EXIT_CODES.OK;
+  } finally {
+    if (pipelineFailed && cloneCreatedByIntake && existsSync(expectedClonePath)) {
+      try {
+        removeDir(expectedClonePath);
+        if (existsSync(expectedClonePath)) {
+          io.stderr(`Cleanup error: clone directory still exists at "${expectedClonePath}"\n`);
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        io.stderr(`Cleanup error: failed to delete clone at "${expectedClonePath}": ${msg}\n`);
+      }
+    }
   }
-  return result.status === "degraded" ? EXIT_CODES.DEGRADED : EXIT_CODES.OK;
 }
 
 const isMain =

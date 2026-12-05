@@ -62,7 +62,9 @@ describe("stage registry and access control", () => {
 
       // Stage 1: rank may read units/churn, must NOT read intake
       const rankCtx = createStageContext("rank", workdir, registry);
-      assert.equal(rankCtx.read<{ ok: boolean }>("units").data.ok, true);
+      const unitsEnv = rankCtx.read<{ ok: boolean }>("units");
+      assert.equal(unitsEnv.status, "ok");
+      assert.equal(unitsEnv.data.ok, true);
       assert.throws(
         () => rankCtx.read("intake"),
         (err: unknown) => {
@@ -75,7 +77,9 @@ describe("stage registry and access control", () => {
 
       // Stage 2: churn may read intake/units, must NOT read coverage-raw
       const churnCtx = createStageContext("churn", workdir, registry);
-      assert.equal(churnCtx.read<{ ok: boolean }>("intake").data.ok, true);
+      const intakeEnv = churnCtx.read<{ ok: boolean }>("intake");
+      assert.equal(intakeEnv.status, "ok");
+      assert.equal(intakeEnv.data.ok, true);
       assert.throws(
         () => churnCtx.read("coverage-raw"),
         (err: unknown) => {
@@ -90,10 +94,32 @@ describe("stage registry and access control", () => {
     }
   });
 
-  it("stubs every stage to fail with 'not implemented'", async () => {
+  it("throws an error naming artifact and workdir when reading a missing declared artifact", () => {
+    const workdir = mkdtempSync(join(tmpdir(), "covscout-missing-decl-"));
+    try {
+      const registry = new ArtifactRegistry();
+      registry.register("units", z.object({ ok: z.boolean() }));
+
+      const rankCtx = createStageContext("rank", workdir, registry);
+      assert.throws(
+        () => rankCtx.read("units"),
+        (err: unknown) => {
+          assert.ok(err instanceof Error);
+          assert.ok(err.message.includes("units"), `expected artifact name in "${err.message}"`);
+          assert.ok(err.message.includes(workdir), `expected workdir in "${err.message}"`);
+          return true;
+        },
+      );
+    } finally {
+      rmSync(workdir, { recursive: true, force: true });
+    }
+  });
+
+  it("stubs every unimplemented stage to fail with 'not implemented'", async () => {
     const workdir = mkdtempSync(join(tmpdir(), "covscout-stubs-"));
     try {
-      for (const stage of STAGE_NAMES) {
+      const stubStages = STAGE_NAMES.filter((s) => s !== "intake");
+      for (const stage of stubStages) {
         const ctx = createStageContext(stage, workdir);
         const res = await STAGE_REGISTRY[stage].run(ctx);
         assert.equal(res.status, "failed");

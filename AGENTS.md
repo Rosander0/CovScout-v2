@@ -1,6 +1,8 @@
-# AGENTS.md — covscout v2 (rebuild) — spec revision 2.1
+# AGENTS.md — covscout v2 (rebuild) — spec revision 2.2
 
 This file is the spec and the rulebook. Read it fully before every task. If a task conflicts with this file, stop and flag the conflict. Do not resolve it silently.
+
+Revision 2.2 (written after inspecting a real JaCoCo report): a unit is a top-level class and nested/anonymous classes fold into it (5.1, 5.3); source files are resolved from package + `sourcefilename`, never assumed; the JaCoCo XML parser must ignore the external-DTD `DOCTYPE`; the coverage-unavailable fallback moves out of Tasks 3 and 4 (section 11); regressions 19 and 20 added; stage status semantics written down (section 4).
 
 Revision 2.1 adds: output-capture limits and mandatory timeouts (section 8), test-source exclusion (5.3), workdir/clone ownership rules (section 4), the `--stage` repo rule (section 7), a pinned JaCoCo version (section 3), new regression tests (section 9), and Task 2.1 (section 11).
 
@@ -69,6 +71,14 @@ Rules:
 - In `--stage` mode nothing is deleted.
 - Success-path cleanup is handled in Task 9.
 
+### Stage status semantics
+
+- `failed`: the stage could not run at all (an input artifact is missing or failed, the clone directory is missing, or an input file cannot be parsed). Exit code 2.
+- `degraded`: the stage ran and produced an artifact, but part of the result is missing or reduced. The reasons say exactly what and how much. The pipeline continues. Exit code 1.
+- `ok`: complete result, no reasons.
+- `coverage`: `mode: "jacoco"` requires a non-empty `reports[]`; `mode: "unavailable"` requires an empty one. A build failure, timeout, missing output, truncated output or JaCoCo/JDK mismatch is `degraded` with `mode: "unavailable"` (or `"jacoco"` if some reports exist), never `failed`.
+- `units`: with `coverage-raw` in `unavailable` mode, the artifact is `degraded` with zero units. Any entry in `excluded` makes it `degraded`. Downstream stages must handle zero units without crashing, and the report must state why no analysis was possible.
+
 ## 5. Data model
 
 ### 5.1 `unit.id`
@@ -77,9 +87,9 @@ Assigned **once**, by the `units` stage, and opaque afterward. Format:
 
 `java:<repo-relative POSIX path>#<qualified name>`
 
-Examples: `java:src/main/java/org/x/Foo.java#org.x.Foo`, `java:src/main/java/org/x/Foo.java#org.x.Foo$Inner`
+Examples: `java:src/main/java/org/x/Foo.java#org.x.Foo`, and two top-level classes declared in one file: `java:src/main/java/org/x/ConnectedComponent.java#org.x.ConnectedComponent` and `java:src/main/java/org/x/ConnectedComponent.java#org.x.Graph`
 
-- Nested and inner classes are separate units with `$` in the qualified name. One file may hold many units, so **never join on file path alone**.
+- A unit is a **top-level class**. Nested, inner and anonymous classes (`Foo$Bar`, `Foo$1`) are folded into their top-level class and are never units of their own (see 5.3). One source file can declare several top-level classes (real data: `Graph` is declared in `ConnectedComponent.java`, `Element` in `LWWElementSet.java`), so a file can hold many units. **Never join on file path alone, and never derive a class name from a file name.**
 - Paths are normalized to POSIX separators and are relative to the repo root.
 - After the `units` stage, no stage parses, compares or builds paths, names or package strings to match units. They join on `id` only.
 
@@ -103,14 +113,21 @@ TestableUnit {
   id, language: "java", kind: "class" | "function" | "module",
   qualifiedName, sourceFile, packageName: string | null (null = default package; "" is invalid),
   coverage: Coverage,
-  methods: [{ name, coverage: Coverage, stubbable: boolean, notStubbableReason? }],
+  nestedClasses: string[],      // JVM names folded into this unit, e.g. "org/x/Foo$Bar", "org/x/Foo$1"
+  methods: [{ owner, name, descriptor, line, coverage: Coverage, stubbable: boolean, notStubbableReason? }],
   stubEligible: boolean,        // computed ONCE here; at least one stubbable method
   stubEligibleReason: string
 }
 ```
 
 - `packageName` is parsed once from the coverage report or source and is **never re-derived** later. Stub generation uses this value.
-- A method is `stubbable` only if its coverage is `measured` and confirmed zero. Partially covered methods are not stubbable.
+- **Folding.** A JaCoCo `<class>` whose simple name contains `$` belongs to the top-level class named by the text before the first `$`. A unit's line coverage is the sum of the LINE counters of the top-level class and all folded classes. A nested class whose top-level class is missing from the report is listed in the artifact's `excluded` list with a reason. It is never silently dropped.
+- **Conservation rule.** Every `<class>` element in a report ends up either in exactly one unit (as the top-level class or in `nestedClasses`) or in `excluded` with a reason.
+- **Methods are identified by `owner` + `name` + `descriptor`**, because overloads exist and methods of folded classes appear in the unit.
+- A method is `stubbable` only if all of these hold: its `owner` is the unit's own top-level class; its name is not `<init>`, `<clinit>`, `lambda$*` or `access$*`; its coverage is `measured` with zero covered lines and at least one missed line. Otherwise `stubbable` is false and `notStubbableReason` is one of: `constructor`, `static initializer`, `lambda or synthetic`, `declared in nested class`, `partially covered`, `fully covered`, `no line data`.
+- A unit with no LINE counter anywhere (interfaces, classes with no executable code) has coverage `unmeasured` with reason `no_executable_code`. It stays in `units` and is never stub-eligible.
+- **Source resolution.** The JaCoCo XML contains only the package and the `sourcefilename` (no path). The Java adapter resolves the repo-relative path of the top-level class's source file as follows: first `<module>/src/main/java/<package path>/<sourcefilename>`; otherwise a bounded search of the module directory for files ending in `<package path>/<sourcefilename>`, skipping `.git`, `target`, `build`, `node_modules` and test source sets (`src/test`, `src/integrationTest`, `src/it`, `src/testFixtures`). Exactly one match: use it. Zero matches or several: the class goes to `excluded` (`source file not found` / `ambiguous source file`, listing candidates). `<module>` is the module of the report the class came from.
+- **XML parsing.** The JaCoCo XML is a single line and starts with a `DOCTYPE` that references an external DTD. The parser must never fetch or load that DTD, must decode entities (method names like `&lt;init&gt;`), and must ignore `<sourcefile>` and `<line>` elements.
 - `kind` is `"class"` for all Java units in v1. The field exists so other languages can use other kinds.
 - **Only production sources become units.** Anything under the test source sets (for Maven and Gradle: `src/test/`, and by convention `src/integrationTest/` and similar) is excluded. Excluded files are counted in the `units` artifact's `reasons`, so exclusion is visible.
 
@@ -190,6 +207,8 @@ All spawning of external processes (git, mvn, gradle) goes through **one module*
   16. git hanging on a credential prompt (must fail fast)
   17. clone left behind when intake fails after cloning in a full run
   18. test-source classes appearing as coverage gaps
+  19. several top-level classes in one source file (class name different from file name) keep distinct ids and the correct source path
+  20. JaCoCo XML `DOCTYPE` with an external DTD must never trigger a fetch or a parse failure
 - All tests green before a task is reported complete.
 
 ## 10. Process rules for the agent
@@ -211,13 +230,14 @@ All spawning of external processes (git, mvn, gradle) goes through **one module*
 - **Task 1** (done): artifact framework, stage registry with access control, CLI skeleton, shared types.
 - **Task 2** (built): `intake` stage.
 - **Task 2.1**: intake hardening. Refuse an existing `<workdir>/repo`; explicit timeouts and `GIT_TERMINAL_PROMPT=0` on every git call (extend `runProcess` minimally to accept `env` if it does not); `--` before user-supplied positionals; defaults imported from `src/config/`; full-run cleanup also when intake fails after cloning, only for a clone this run created; output-cap support in `runProcess`.
-- **Task 3**: `coverage` stage (Java adapter: Maven/Gradle, JaCoCo at the pinned version, heuristic fallback).
-- **Task 4**: `units` stage (Java adapter: parsing, `unit.id`, tri-state, `stubEligible`, test-source exclusion).
+- **Task 3**: `coverage` stage (Java adapter: Maven/Gradle, JaCoCo at the pinned version). On failure it reports `mode: "unavailable"` and never invents coverage.
+- **Task 4**: `units` stage (Java adapter: JaCoCo XML parsing, folding, source resolution, `unit.id`, coverage, `stubEligible`). If coverage is `unavailable`, the artifact is `degraded` with zero units and a reason. The source-scan fallback is not part of this task.
 - **Task 5**: `churn` stage.
 - **Task 6**: `rank` stage.
 - **Task 7**: `stubs` stage (Java adapter, JUnit 5 rendering).
 - **Task 8**: `report` stage, `--history`.
 - **Task 9**: end-to-end run on a small real repo, success-path cleanup, plus the fake-adapter seam test.
+- **Task 4.1** (after Task 9): source-scan fallback for when coverage is unavailable (units from source, coverage `unknown`).
 
 Only after Task 9 is green does a second language get planned.
 

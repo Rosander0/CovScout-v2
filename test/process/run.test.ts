@@ -110,6 +110,34 @@ describe("runProcess", () => {
     assert.equal(resExact.stdout, "0123456789abcdef");
   });
 
+  it("streams full output to logFile even when captured output exceeds maxOutputBytes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "covscout-logfile-"));
+    const logPath = join(dir, "logs", "build.log");
+    try {
+      const res = await runProcess(
+        process.execPath,
+        [
+          "-e",
+          "process.stdout.write('HEAD_START_' + 'X'.repeat(200) + '_TAIL_END'); process.stderr.write('ERR_LINE');",
+        ],
+        { maxOutputBytes: 32, logFile: logPath },
+      );
+
+      assert.equal(res.exitCode, 0);
+      assert.equal(res.truncated, true);
+      assert.equal(Buffer.byteLength(res.stdout, "utf8"), 32);
+      assert.ok(res.stdout.endsWith("_TAIL_END"));
+
+      const fullLog = readFileSync(logPath, "utf8");
+      assert.ok(fullLog.includes("HEAD_START_"), "logFile must preserve the full head beyond cap");
+      assert.ok(fullLog.includes("X".repeat(200)), "logFile must preserve the middle beyond cap");
+      assert.ok(fullLog.includes("_TAIL_END"), "logFile must preserve the tail");
+      assert.ok(fullLog.includes("ERR_LINE"), "logFile must capture stderr as well");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("rejects on non-existent command and invalid timeoutMs", async () => {
     await assert.rejects(
       runProcess("covscout-definitely-missing-binary-xyz"),

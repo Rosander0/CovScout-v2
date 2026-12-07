@@ -10,6 +10,7 @@ import {
   type ArtifactEnvelope,
   type ArtifactRegistry,
 } from "../artifacts/store.ts";
+import { runCoverageStage } from "./coverage.ts";
 import { runIntakeStage } from "./intake.ts";
 
 export interface StageSpec {
@@ -73,7 +74,7 @@ export const STAGE_REGISTRY: Readonly<Record<StageName, StageSpec>> = {
     reads: ["intake"],
     writesArtifact: "coverage-raw",
     writesDescription: ["coverage-raw.json"],
-    run: makeStubRunner("coverage"),
+    run: runCoverageStage,
   },
   units: {
     name: "units",

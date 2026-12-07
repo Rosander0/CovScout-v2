@@ -10,7 +10,7 @@ import { EXIT_CODES, runCli } from "../../src/cli.ts";
 import { CHURN_MAX_COMMITS } from "../../src/config/limits.ts";
 import { runProcess } from "../../src/process/run.ts";
 import { IntakeDataSchema, runIntakeStage, type IntakeData } from "../../src/stages/intake.ts";
-import { createStageContext } from "../../src/stages/registry.ts";
+import { createStageContext, getStageSpec } from "../../src/stages/registry.ts";
 
 function rmTree(path: string): void {
   rmSync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -352,10 +352,19 @@ describe("intake stage", () => {
     const workdirFailClean = mkdtempSync(join(tmpdir(), "covscout-cleanup-err-"));
 
     try {
+      const failCoverage = (stage: Parameters<typeof getStageSpec>[0]) =>
+        stage === "coverage"
+          ? {
+              ...getStageSpec(stage),
+              run: async () => ({ status: "failed" as const, reasons: ["simulated coverage failure"] }),
+            }
+          : getStageSpec(stage);
+
       let stderr = "";
-      // Full run: intake succeeds, coverage stub fails -> clone must be deleted in finally.
+      // Full run: intake succeeds, coverage fails -> clone must be deleted in finally.
       const code = await runCli([repo, "--workdir", workdir], {
         io: { stdout: () => {}, stderr: (s) => { stderr += s; } },
+        getStage: failCoverage,
       });
 
       assert.equal(code, EXIT_CODES.FAILED);
@@ -367,6 +376,7 @@ describe("intake stage", () => {
       let errStderr = "";
       const code2 = await runCli([repo, "--workdir", workdirFailClean], {
         io: { stdout: () => {}, stderr: (s) => { errStderr += s; } },
+        getStage: failCoverage,
         removeDir: () => {
           throw new Error("EACCES: locked file");
         },

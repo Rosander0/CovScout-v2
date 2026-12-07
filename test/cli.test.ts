@@ -87,14 +87,14 @@ describe("CLI argument parsing and execution", () => {
       const res = await runProcess(process.execPath, [
         "src/cli.ts",
         "--stage",
-        "coverage",
+        "units",
         "--workdir",
         workdir,
       ]);
 
       assert.equal(res.exitCode, EXIT_CODES.FAILED);
       assert.match(res.stderr, /not implemented/i);
-      assert.match(res.stderr, /coverage/);
+      assert.match(res.stderr, /units/);
     } finally {
       rmSync(workdir, { recursive: true, force: true });
     }
@@ -128,7 +128,7 @@ describe("CLI argument parsing and execution", () => {
       });
       assert.equal(reachedStage, true);
       assert.equal(covCode, EXIT_CODES.FAILED);
-      assert.match(capCov.getStderr(), /not implemented/i);
+      assert.match(capCov.getStderr(), /intake/i);
     } finally {
       rmSync(workdir, { recursive: true, force: true });
     }

@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { createWriteStream, mkdirSync, type WriteStream } from "node:fs";
+import { dirname } from "node:path";
 import { PROCESS_OUTPUT_MAX_BYTES } from "../config/limits.ts";
 
 export interface RunOptions {
@@ -7,7 +9,14 @@ export interface RunOptions {
   timeoutMs?: number;
   stdin?: string;
   maxOutputBytes?: number;
+  logFile?: string;
 }
+
+export type ProcessRunner = (
+  command: string,
+  args?: readonly string[],
+  options?: RunOptions,
+) => Promise<RunResult>;
 
 export interface RunResult {
   exitCode: number | null;
@@ -111,7 +120,7 @@ export function runProcess(
   args: readonly string[] = [],
   options: RunOptions = {},
 ): Promise<RunResult> {
-  const { cwd, env, timeoutMs, stdin, maxOutputBytes = PROCESS_OUTPUT_MAX_BYTES } = options;
+  const { cwd, env, timeoutMs, stdin, maxOutputBytes = PROCESS_OUTPUT_MAX_BYTES, logFile } = options;
 
   if (timeoutMs !== undefined && (!Number.isFinite(timeoutMs) || timeoutMs <= 0)) {
     return Promise.reject(new RangeError(`timeoutMs must be a positive finite number, got ${String(timeoutMs)}`));
@@ -120,6 +129,16 @@ export function runProcess(
     return Promise.reject(
       new RangeError(`maxOutputBytes must be a positive integer, got ${String(maxOutputBytes)}`),
     );
+  }
+
+  let logStream: WriteStream | undefined;
+  if (logFile !== undefined) {
+    try {
+      mkdirSync(dirname(logFile), { recursive: true });
+      logStream = createWriteStream(logFile, { flags: "w" });
+    } catch (err: unknown) {
+      return Promise.reject(err);
+    }
   }
 
   const startMs = Date.now();
@@ -132,6 +151,29 @@ export function runProcess(
     : [...args];
 
   return new Promise<RunResult>((resolve, reject) => {
+    let logStreamClosed = false;
+    let logStreamError: Error | undefined;
+
+    if (logStream !== undefined) {
+      logStream.on("error", (err: Error) => {
+        logStreamError = err;
+        logStreamClosed = true;
+      });
+      logStream.on("close", () => {
+        logStreamClosed = true;
+      });
+    }
+
+    const finalizeLogStream = (done: () => void): void => {
+      if (logStream === undefined || logStreamClosed) {
+        done();
+        return;
+      }
+      logStream.end(() => {
+        done();
+      });
+    };
+
     const child = spawn(spawnCmd, spawnArgs, {
       cwd,
       env: mergedEnv,
@@ -148,10 +190,16 @@ export function runProcess(
 
     child.stdout.on("data", (chunk: Buffer) => {
       stdoutBuf.append(chunk);
+      if (logStream !== undefined && !logStreamClosed) {
+        logStream.write(chunk);
+      }
     });
 
     child.stderr.on("data", (chunk: Buffer) => {
       stderrBuf.append(chunk);
+      if (logStream !== undefined && !logStreamClosed) {
+        logStream.write(chunk);
+      }
     });
 
     let timer: NodeJS.Timeout | undefined;
@@ -179,21 +227,27 @@ export function runProcess(
       if (settled) return;
       settled = true;
       cleanup();
-      reject(err);
+      finalizeLogStream(() => reject(err));
     });
 
     child.on("close", (exitCode: number | null, signal: NodeJS.Signals | null) => {
       if (settled) return;
       settled = true;
       cleanup();
-      resolve({
-        exitCode,
-        signal,
-        stdout: stdoutBuf.toString(),
-        stderr: stderrBuf.toString(),
-        truncated: stdoutBuf.truncated || stderrBuf.truncated,
-        timedOut,
-        durationMs: Date.now() - startMs,
+      finalizeLogStream(() => {
+        if (logStreamError !== undefined) {
+          reject(logStreamError);
+          return;
+        }
+        resolve({
+          exitCode,
+          signal,
+          stdout: stdoutBuf.toString(),
+          stderr: stderrBuf.toString(),
+          truncated: stdoutBuf.truncated || stderrBuf.truncated,
+          timedOut,
+          durationMs: Date.now() - startMs,
+        });
       });
     });
 

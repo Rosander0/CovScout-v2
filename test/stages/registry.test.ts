@@ -118,7 +118,7 @@ describe("stage registry and access control", () => {
   it("stubs every unimplemented stage to fail with 'not implemented'", async () => {
     const workdir = mkdtempSync(join(tmpdir(), "covscout-stubs-"));
     try {
-      const stubStages = STAGE_NAMES.filter((s) => s !== "intake");
+      const stubStages = STAGE_NAMES.filter((s) => s !== "intake" && s !== "coverage");
       for (const stage of stubStages) {
         const ctx = createStageContext(stage, workdir);
         const res = await STAGE_REGISTRY[stage].run(ctx);

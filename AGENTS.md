@@ -1,6 +1,8 @@
-# AGENTS.md — covscout v2 (rebuild) — spec revision 2.2
+# AGENTS.md — covscout v2 (rebuild) — spec revision 2.3
 
 This file is the spec and the rulebook. Read it fully before every task. If a task conflicts with this file, stop and flag the conflict. Do not resolve it silently.
+
+Revision 2.3: churn window and semantics defined (5.4; the commit cap is part of the designed window, not a degradation), a git failure in churn is `failed`, regressions 21 and 22 added.
 
 Revision 2.2 (written after inspecting a real JaCoCo report): a unit is a top-level class and nested/anonymous classes fold into it (5.1, 5.3); source files are resolved from package + `sourcefilename`, never assumed; the JaCoCo XML parser must ignore the external-DTD `DOCTYPE`; the coverage-unavailable fallback moves out of Tasks 3 and 4 (section 11); regressions 19 and 20 added; stage status semantics written down (section 4).
 
@@ -134,8 +136,12 @@ TestableUnit {
 ### 5.4 Churn
 
 - `commitCount` is an integer ≥ 0. A real count of 0 stays 0 and is never null.
-- Churn is unavailable only if git failed. Then the artifact status is `degraded`/`failed` with a reason, and rank handles it explicitly.
-- `churn.json` is keyed by `unit.id`. The file path is read from `units.json`.
+- `churn.json` is keyed by `unit.id`. The file path is read from `units.json`. Every unit in `units.json` appears exactly once in `churn.json`, including units with a count of 0.
+- **Window.** Commits in the last `CHURN_MAX_MONTHS` calendar months, measured **back from the HEAD commit's date, never from the wall clock**, so results are reproducible. The history available is at most `CHURN_MAX_COMMITS` commits (the clone depth).
+- **What is counted.** Non-merge commits that touch the unit's source file, counted once per commit. Renames are not followed (a rename counts as a change to the new path only). Counting is per file, so top-level classes declared in the same file share the same count. This is expected, and rank must handle units that share a file.
+- **Effective window.** The window is the intersection of the two bounds: the last `CHURN_MAX_MONTHS` months **or** the last `CHURN_MAX_COMMITS` commits, whichever is shorter. On an active repository the commit cap is the one that applies. That is the designed behavior, not a defect, so it does not make the artifact `degraded`. The artifact records `history.cappedByCommitLimit` and `history.effectiveSince` (the date the counted history actually starts), and the report states the effective window.
+- **One git pass.** Churn is computed from a single `git log` over the window, never one git process per unit. Paths with spaces, quotes or non-ASCII characters must be handled correctly.
+- **Failure.** If git fails, times out or its output is truncated, the churn stage is `failed` with a reason (exit code 2) and the pipeline stops. Partial or guessed counts are never written.
 
 ### 5.5 Rank
 
@@ -209,6 +215,8 @@ All spawning of external processes (git, mvn, gradle) goes through **one module*
   18. test-source classes appearing as coverage gaps
   19. several top-level classes in one source file (class name different from file name) keep distinct ids and the correct source path
   20. JaCoCo XML `DOCTYPE` with an external DTD must never trigger a fetch or a parse failure
+  21. churn window measured from the wall clock instead of the HEAD commit date (old fixture commits all counting 0)
+  22. churn miscounting files with spaces, quotes or non-ASCII characters in their paths
 - All tests green before a task is reported complete.
 
 ## 10. Process rules for the agent

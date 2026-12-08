@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   RepoRelativePathSchema,
   normalizeRepoRelativePath,
+  type UnitsData,
 } from "../artifacts/schemas.ts";
 import type { IntakeData } from "../stages/intake.ts";
 
@@ -95,4 +96,21 @@ export interface CoverageAdapterOutput {
 export interface CoverageAdapter {
   readonly language: string;
   run(input: CoverageAdapterInput): Promise<CoverageAdapterOutput>;
+}
+
+export interface UnitExtractorInput {
+  readonly workdir: string;
+  readonly intake: IntakeData;
+  readonly coverageRaw: CoverageRawData;
+}
+
+export interface UnitExtractorOutput {
+  readonly status: "ok" | "degraded" | "failed";
+  readonly reasons: string[];
+  readonly data?: UnitsData;
+}
+
+export interface UnitExtractor {
+  readonly language: string;
+  extract(input: UnitExtractorInput): Promise<UnitExtractorOutput>;
 }

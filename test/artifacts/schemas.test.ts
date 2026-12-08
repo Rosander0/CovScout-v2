@@ -6,6 +6,7 @@ import {
   PackageNameSchema,
   StageStatusSchema,
   TestableUnitSchema,
+  UnitsDataSchema,
   makeUnitId,
   parseUnitId,
 } from "../../src/artifacts/schemas.ts";
@@ -150,21 +151,28 @@ describe("TestableUnitSchema", () => {
     sourceFile: "src/main/java/org/x/Foo.java",
     packageName: "org.x",
     coverage: { status: "measured" as const, linesCovered: 2, linesTotal: 10, ratio: 0.2 },
+    nestedClasses: ["org/x/Foo$Bar"],
     methods: [
       {
+        owner: "org/x/Foo",
         name: "doWork",
+        descriptor: "()V",
+        line: 10,
         coverage: { status: "measured" as const, linesCovered: 0, linesTotal: 8, ratio: 0 },
         stubbable: true,
       },
       {
+        owner: "org/x/Foo",
         name: "helper",
+        descriptor: "(I)I",
+        line: 25,
         coverage: { status: "measured" as const, linesCovered: 2, linesTotal: 2, ratio: 1 },
         stubbable: false,
-        notStubbableReason: "method is covered",
+        notStubbableReason: "fully covered" as const,
       },
     ],
     stubEligible: true,
-    stubEligibleReason: "has 1 stubbable method",
+    stubEligibleReason: "1 stubbable uncovered method",
   };
 
   it("accepts a valid TestableUnit including null packageName (default package)", () => {
@@ -175,7 +183,7 @@ describe("TestableUnitSchema", () => {
     );
   });
 
-  it("rejects empty packageName and invalid nested coverage", () => {
+  it("rejects empty packageName, invalid nested coverage, and invalid notStubbableReason", () => {
     assert.equal(
       TestableUnitSchema.safeParse({ ...baseUnit, packageName: "" }).success,
       false,
@@ -184,6 +192,34 @@ describe("TestableUnitSchema", () => {
       TestableUnitSchema.safeParse({
         ...baseUnit,
         coverage: { status: "measured", linesCovered: 1, linesTotal: 2, ratio: 2.0 },
+      }).success,
+      false,
+    );
+    assert.equal(
+      TestableUnitSchema.safeParse({
+        ...baseUnit,
+        methods: [{ ...baseUnit.methods[1]!, notStubbableReason: "made up reason" }],
+      }).success,
+      false,
+    );
+  });
+
+  it("enforces UnitsDataSchema conservation invariant", () => {
+    assert.equal(
+      UnitsDataSchema.safeParse({
+        units: [baseUnit],
+        excluded: [{ className: "org/x/Missing", reason: "source file not found" }],
+        stats: { classElements: 3, units: 1, folded: 1, excluded: 1 },
+      }).success,
+      true,
+    );
+
+    // Violates units + folded + excluded == classElements
+    assert.equal(
+      UnitsDataSchema.safeParse({
+        units: [baseUnit],
+        excluded: [],
+        stats: { classElements: 99, units: 1, folded: 1, excluded: 0 },
       }).success,
       false,
     );

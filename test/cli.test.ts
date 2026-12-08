@@ -87,14 +87,14 @@ describe("CLI argument parsing and execution", () => {
       const res = await runProcess(process.execPath, [
         "src/cli.ts",
         "--stage",
-        "units",
+        "churn",
         "--workdir",
         workdir,
       ]);
 
       assert.equal(res.exitCode, EXIT_CODES.FAILED);
       assert.match(res.stderr, /not implemented/i);
-      assert.match(res.stderr, /units/);
+      assert.match(res.stderr, /churn/);
     } finally {
       rmSync(workdir, { recursive: true, force: true });
     }

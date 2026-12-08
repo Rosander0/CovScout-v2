@@ -1,0 +1,157 @@
+{
+  "schemaVersion": 1,
+  "stage": "units",
+  "status": "ok",
+  "reasons": [],
+  "data": {
+    "units": [
+      {
+        "id": "java:src/main/java/com/thealgorithms/datastructures/graphs/ConnectedComponent.java#com.thealgorithms.datastructures.graphs.ConnectedComponent",
+        "language": "java",
+        "kind": "class",
+        "qualifiedName": "com.thealgorithms.datastructures.graphs.ConnectedComponent",
+        "sourceFile": "src/main/java/com/thealgorithms/datastructures/graphs/ConnectedComponent.java",
+        "packageName": "com.thealgorithms.datastructures.graphs",
+        "coverage": {
+          "status": "measured",
+          "linesCovered": 1,
+          "linesTotal": 4,
+          "ratio": 0.25
+        },
+        "nestedClasses": [],
+        "methods": [
+          {
+            "owner": "com/thealgorithms/datastructures/graphs/ConnectedComponent",
+            "name": "<init>",
+            "descriptor": "()V",
+            "line": 7,
+            "coverage": {
+              "status": "measured",
+              "linesCovered": 1,
+              "linesTotal": 1,
+              "ratio": 1
+            },
+            "stubbable": false,
+            "notStubbableReason": "constructor"
+          },
+          {
+            "owner": "com/thealgorithms/datastructures/graphs/ConnectedComponent",
+            "name": "run",
+            "descriptor": "()V",
+            "line": 12,
+            "coverage": {
+              "status": "measured",
+              "linesCovered": 0,
+              "linesTotal": 3,
+              "ratio": 0
+            },
+            "stubbable": true
+          }
+        ],
+        "stubEligible": true,
+        "stubEligibleReason": "1 stubbable uncovered method"
+      },
+      {
+        "id": "java:src/main/java/com/thealgorithms/datastructures/graphs/ConnectedComponent.java#com.thealgorithms.datastructures.graphs.Graph",
+        "language": "java",
+        "kind": "class",
+        "qualifiedName": "com.thealgorithms.datastructures.graphs.Graph",
+        "sourceFile": "src/main/java/com/thealgorithms/datastructures/graphs/ConnectedComponent.java",
+        "packageName": "com.thealgorithms.datastructures.graphs",
+        "coverage": {
+          "status": "measured",
+          "linesCovered": 4,
+          "linesTotal": 8,
+          "ratio": 0.5
+        },
+        "nestedClasses": [
+          "com/thealgorithms/datastructures/graphs/Graph$Edge",
+          "com/thealgorithms/datastructures/graphs/Graph$Node"
+        ],
+        "methods": [
+          {
+            "owner": "com/thealgorithms/datastructures/graphs/Graph",
+            "name": "<init>",
+            "descriptor": "()V",
+            "line": 30,
+            "coverage": {
+              "status": "measured",
+              "linesCovered": 2,
+              "linesTotal": 2,
+              "ratio": 1
+            },
+            "stubbable": false,
+            "notStubbableReason": "constructor"
+          },
+          {
+            "owner": "com/thealgorithms/datastructures/graphs/Graph",
+            "name": "addEdge",
+            "descriptor": "(II)V",
+            "line": 40,
+            "coverage": {
+              "status": "measured",
+              "linesCovered": 2,
+              "linesTotal": 2,
+              "ratio": 1
+            },
+            "stubbable": false,
+            "notStubbableReason": "fully covered"
+          },
+          {
+            "owner": "com/thealgorithms/datastructures/graphs/Graph$Edge",
+            "name": "<init>",
+            "descriptor": "(II)V",
+            "line": 60,
+            "coverage": {
+              "status": "measured",
+              "linesCovered": 0,
+              "linesTotal": 2,
+              "ratio": 0
+            },
+            "stubbable": false,
+            "notStubbableReason": "declared in nested class"
+          },
+          {
+            "owner": "com/thealgorithms/datastructures/graphs/Graph$Node",
+            "name": "<init>",
+            "descriptor": "(I)V",
+            "line": 70,
+            "coverage": {
+              "status": "measured",
+              "linesCovered": 0,
+              "linesTotal": 2,
+              "ratio": 0
+            },
+            "stubbable": false,
+            "notStubbableReason": "declared in nested class"
+          }
+        ],
+        "stubEligible": false,
+        "stubEligibleReason": "No stubbable uncovered methods in top-level class"
+      },
+      {
+        "id": "java:src/main/java/com/thealgorithms/datastructures/stacks/Stack.java#com.thealgorithms.datastructures.stacks.Stack",
+        "language": "java",
+        "kind": "class",
+        "qualifiedName": "com.thealgorithms.datastructures.stacks.Stack",
+        "sourceFile": "src/main/java/com/thealgorithms/datastructures/stacks/Stack.java",
+        "packageName": "com.thealgorithms.datastructures.stacks",
+        "coverage": {
+          "status": "unmeasured",
+          "reason": "no_executable_code"
+        },
+        "nestedClasses": [],
+        "methods": [],
+        "stubEligible": false,
+        "stubEligibleReason": "No executable code (unmeasured)"
+      }
+    ],
+    "excluded": [],
+    "stats": {
+      "classElements": 5,
+      "units": 3,
+      "folded": 2,
+      "excluded": 0
+    }
+  }
+}

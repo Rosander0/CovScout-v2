@@ -198,12 +198,45 @@ export const RepoRelativePathSchema = z.string().superRefine((val, ctx) => {
   }
 });
 
-export const UnitMethodSchema = z.object({
-  name: z.string().min(1),
-  coverage: CoverageSchema,
-  stubbable: z.boolean(),
-  notStubbableReason: z.string().min(1).optional(),
-});
+export const NOT_STUBBABLE_REASONS = [
+  "constructor",
+  "static initializer",
+  "lambda or synthetic",
+  "declared in nested class",
+  "partially covered",
+  "fully covered",
+  "no line data",
+] as const;
+
+export const NotStubbableReasonSchema = z.enum(NOT_STUBBABLE_REASONS);
+export type NotStubbableReason = z.infer<typeof NotStubbableReasonSchema>;
+
+export const UnitMethodSchema = z
+  .object({
+    owner: z.string().min(1),
+    name: z.string().min(1),
+    descriptor: z.string().min(1),
+    line: z.number().int().min(0).optional(),
+    coverage: CoverageSchema,
+    stubbable: z.boolean(),
+    notStubbableReason: NotStubbableReasonSchema.optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (!val.stubbable && val.notStubbableReason === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["notStubbableReason"],
+        message: "notStubbableReason is required when stubbable is false",
+      });
+    }
+    if (val.stubbable && val.notStubbableReason !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["notStubbableReason"],
+        message: "notStubbableReason must be omitted when stubbable is true",
+      });
+    }
+  });
 
 export type UnitMethod = z.infer<typeof UnitMethodSchema>;
 
@@ -215,9 +248,66 @@ export const TestableUnitSchema = z.object({
   sourceFile: RepoRelativePathSchema,
   packageName: PackageNameSchema,
   coverage: CoverageSchema,
+  nestedClasses: z.array(z.string().min(1)),
   methods: z.array(UnitMethodSchema),
   stubEligible: z.boolean(),
   stubEligibleReason: z.string().min(1),
 });
 
 export type TestableUnit = z.infer<typeof TestableUnitSchema>;
+
+export const ExcludedClassSchema = z.object({
+  className: z.string().min(1),
+  reason: z.string().min(1),
+});
+
+export type ExcludedClass = z.infer<typeof ExcludedClassSchema>;
+
+export const UnitsStatsSchema = z.object({
+  classElements: z.number().int().min(0),
+  units: z.number().int().min(0),
+  folded: z.number().int().min(0),
+  excluded: z.number().int().min(0),
+});
+
+export type UnitsStats = z.infer<typeof UnitsStatsSchema>;
+
+export const UnitsDataSchema = z
+  .object({
+    units: z.array(TestableUnitSchema),
+    excluded: z.array(ExcludedClassSchema),
+    stats: UnitsStatsSchema,
+  })
+  .superRefine((val, ctx) => {
+    if (val.stats.units !== val.units.length) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["stats", "units"],
+        message: `stats.units (${val.stats.units}) must equal units.length (${val.units.length})`,
+      });
+    }
+    if (val.stats.excluded !== val.excluded.length) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["stats", "excluded"],
+        message: `stats.excluded (${val.stats.excluded}) must equal excluded.length (${val.excluded.length})`,
+      });
+    }
+    const foldedTotal = val.units.reduce((sum, u) => sum + u.nestedClasses.length, 0);
+    if (val.stats.folded !== foldedTotal) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["stats", "folded"],
+        message: `stats.folded (${val.stats.folded}) must equal total nestedClasses (${foldedTotal})`,
+      });
+    }
+    if (val.stats.units + val.stats.folded + val.stats.excluded !== val.stats.classElements) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["stats", "classElements"],
+        message: `Conservation violated: units (${val.stats.units}) + folded (${val.stats.folded}) + excluded (${val.stats.excluded}) !== classElements (${val.stats.classElements})`,
+      });
+    }
+  });
+
+export type UnitsData = z.infer<typeof UnitsDataSchema>;

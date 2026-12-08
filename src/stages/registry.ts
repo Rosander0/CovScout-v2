@@ -12,6 +12,7 @@ import {
 } from "../artifacts/store.ts";
 import { runCoverageStage } from "./coverage.ts";
 import { runIntakeStage } from "./intake.ts";
+import { runUnitsStage } from "./units.ts";
 
 export interface StageSpec {
   readonly name: StageName;
@@ -81,7 +82,7 @@ export const STAGE_REGISTRY: Readonly<Record<StageName, StageSpec>> = {
     reads: ["intake", "coverage-raw"],
     writesArtifact: "units",
     writesDescription: ["units.json"],
-    run: makeStubRunner("units"),
+    run: runUnitsStage,
   },
   churn: {
     name: "churn",

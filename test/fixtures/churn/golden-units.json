@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 1,
+  "stage": "units",
+  "status": "ok",
+  "reasons": [],
+  "data": {
+    "units": [
+      {
+        "id": "java:src/main/java/org/golden/Alpha.java#org.golden.Alpha",
+        "language": "java",
+        "kind": "class",
+        "qualifiedName": "org.golden.Alpha",
+        "sourceFile": "src/main/java/org/golden/Alpha.java",
+        "packageName": "org.golden",
+        "coverage": { "status": "measured", "linesCovered": 1, "linesTotal": 4, "ratio": 0.25 },
+        "nestedClasses": [],
+        "methods": [
+          {
+            "owner": "org/golden/Alpha",
+            "name": "work",
+            "descriptor": "()V",
+            "line": 5,
+            "coverage": { "status": "measured", "linesCovered": 0, "linesTotal": 3, "ratio": 0 },
+            "stubbable": true
+          }
+        ],
+        "stubEligible": true,
+        "stubEligibleReason": "1 stubbable uncovered method"
+      },
+      {
+        "id": "java:src/main/java/org/golden/Alpha.java#org.golden.AlphaCompanion",
+        "language": "java",
+        "kind": "class",
+        "qualifiedName": "org.golden.AlphaCompanion",
+        "sourceFile": "src/main/java/org/golden/Alpha.java",
+        "packageName": "org.golden",
+        "coverage": { "status": "measured", "linesCovered": 0, "linesTotal": 2, "ratio": 0 },
+        "nestedClasses": [],
+        "methods": [
+          {
+            "owner": "org/golden/AlphaCompanion",
+            "name": "help",
+            "descriptor": "()V",
+            "line": 20,
+            "coverage": { "status": "measured", "linesCovered": 0, "linesTotal": 2, "ratio": 0 },
+            "stubbable": true
+          }
+        ],
+        "stubEligible": true,
+        "stubEligibleReason": "1 stubbable uncovered method"
+      },
+      {
+        "id": "java:src/main/java/org/golden/Untouched.java#org.golden.Untouched",
+        "language": "java",
+        "kind": "class",
+        "qualifiedName": "org.golden.Untouched",
+        "sourceFile": "src/main/java/org/golden/Untouched.java",
+        "packageName": "org.golden",
+        "coverage": { "status": "measured", "linesCovered": 0, "linesTotal": 2, "ratio": 0 },
+        "nestedClasses": [],
+        "methods": [
+          {
+            "owner": "org/golden/Untouched",
+            "name": "idle",
+            "descriptor": "()V",
+            "line": 3,
+            "coverage": { "status": "measured", "linesCovered": 0, "linesTotal": 2, "ratio": 0 },
+            "stubbable": true
+          }
+        ],
+        "stubEligible": true,
+        "stubEligibleReason": "1 stubbable uncovered method"
+      }
+    ],
+    "excluded": [],
+    "stats": {
+      "classElements": 3,
+      "units": 3,
+      "folded": 0,
+      "excluded": 0
+    }
+  }
+}

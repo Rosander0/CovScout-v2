@@ -10,6 +10,7 @@ import {
   type ArtifactEnvelope,
   type ArtifactRegistry,
 } from "../artifacts/store.ts";
+import { runChurnStage } from "./churn.ts";
 import { runCoverageStage } from "./coverage.ts";
 import { runIntakeStage } from "./intake.ts";
 import { runUnitsStage } from "./units.ts";
@@ -89,7 +90,7 @@ export const STAGE_REGISTRY: Readonly<Record<StageName, StageSpec>> = {
     reads: ["intake", "units"],
     writesArtifact: "churn",
     writesDescription: ["churn.json"],
-    run: makeStubRunner("churn"),
+    run: runChurnStage,
   },
   rank: {
     name: "rank",

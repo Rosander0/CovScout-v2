@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "stage": "churn",
+  "status": "ok",
+  "reasons": [],
+  "data": {
+    "window": {
+      "months": 6,
+      "maxCommits": 100,
+      "headCommit": "__HEAD_COMMIT__",
+      "headCommitDate": "2021-10-15T12:00:00.000Z",
+      "cutoff": "2021-04-15T12:00:00.000Z"
+    },
+    "history": {
+      "shallow": false,
+      "commitsInClone": 3,
+      "earliestCommitDate": "2020-01-10T12:00:00.000Z",
+      "cappedByCommitLimit": false,
+      "effectiveSince": "2021-04-15T12:00:00.000Z"
+    },
+    "commitsInWindow": 2,
+    "perUnit": [
+      {
+        "id": "java:src/main/java/org/golden/Alpha.java#org.golden.Alpha",
+        "commitCount": 2
+      },
+      {
+        "id": "java:src/main/java/org/golden/Alpha.java#org.golden.AlphaCompanion",
+        "commitCount": 2
+      },
+      {
+        "id": "java:src/main/java/org/golden/Untouched.java#org.golden.Untouched",
+        "commitCount": 0
+      }
+    ]
+  }
+}

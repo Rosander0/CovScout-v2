@@ -1,6 +1,8 @@
-# AGENTS.md — covscout v2 (rebuild) — spec revision 2.3
+# AGENTS.md — covscout v2 (rebuild) — spec revision 2.4
 
 This file is the spec and the rulebook. Read it fully before every task. If a task conflicts with this file, stop and flag the conflict. Do not resolve it silently.
+
+Revision 2.4: `rank` also reads `intake` (it needs `options.top`), rank semantics defined in full (5.5: scored-only ranking, one selected unit per source file, deterministic ties, inputs must agree), regression 23 added.
 
 Revision 2.3: churn window and semantics defined (5.4; the commit cap is part of the designed window, not a degradation), a git failure in churn is `failed`, regressions 21 and 22 added.
 
@@ -55,7 +57,7 @@ Artifacts live in `<workdir>/artifacts/`. Every artifact is JSON, validated by i
 | 2 | `coverage` | `intake` | `coverage-raw.json` |
 | 3 | `units` | `intake`, `coverage-raw` | `units.json` |
 | 4 | `churn` | `intake`, `units` | `churn.json` |
-| 5 | `rank` | `units`, `churn` | `rank.json` |
+| 5 | `rank` | `units`, `churn`, `intake` | `rank.json` |
 | 6 | `stubs` | `intake`, `units`, `rank` | `stubs.json` + stub files |
 | 7 | `report` | `intake`, `coverage-raw`, `units`, `churn`, `rank`, `stubs` | `REPORT.md`, `HISTORY.md` (if `--history`) |
 
@@ -145,10 +147,19 @@ TestableUnit {
 
 ### 5.5 Rank
 
-- Rank consumes `stubEligible` and never recomputes it.
-- Ranks candidates by score descending. If a stub-ineligible unit would be selected, the next stub-eligible unit replaces it. If the pool cannot fill topN, fall back to ineligible ones. Display order must always match score order.
-- Rank prints a NOTE explaining any replacement or fallback.
-- Selection uses unit identity (`id`), never the file path.
+- Rank reads `units`, `churn` and `intake` (only for `options.top`). It never recomputes `stubEligible`, coverage ratios or commit counts.
+- **Score** = `(1 - coverage.ratio) × ln(1 + commitCount)`, computed once here and rounded to 9 decimal places. Ordering and tie-breaks use the rounded value.
+- **Only `measured` units are scored.** Units whose coverage is `unmeasured` or `unknown` are listed in `unscored` with their reason. They are never ranked and never selected, so they can never outrank a measured unit. The report shows them in their own section.
+- **Candidates** are scored units with score > 0. Units with score 0 (fully covered, or no commits in the window) are counted in `stats.zeroScore` and are not selectable.
+- **Ordering**: score descending; ties broken by more missed lines, then more commits, then `id` ascending. The result is fully deterministic and does not depend on input order.
+- **Selection** of `top` units, in two phases:
+  1. Walk the candidates in order. Take stub-eligible units, at most **one unit per `sourceFile`** (the highest-scoring unit of a file wins; later units of the same file are recorded in `skipped` with reason `same file as <id>`). A stub-ineligible candidate passed over is recorded in `skipped` with reason `not stub-eligible: <stubEligibleReason>`. Stop when `top` units are selected.
+  2. If fewer than `top` were selected, fill the remaining slots with the highest-scoring passed-over ineligible candidates (`kind: "fallback"`), again at most one per file. A unit selected here is removed from `skipped`.
+  The final `selected` list is always displayed in score order.
+- **Inputs must agree.** Every unit in `units` has exactly one entry in `churn`, and every `churn` entry belongs to a unit. A mismatch is `failed` and names the offending ids. A missing churn entry is never defaulted to 0.
+- **Status**: `ok` normally. Replacements (`skipped`) and a candidate pool smaller than `top` are explained in `notes` and are not degradations. `degraded` when a fallback selection was needed, or when there are no candidates at all. `failed` when inputs disagree or an input artifact is missing or failed.
+- Rank prints a NOTE (also stored in `notes`) for every skip, replacement and fallback.
+- `sourceFile` used for the one-per-file rule is read from `units.json`, its owner. Everything else is joined on `unit.id`.
 
 ## 6. Language adapter seams
 
@@ -217,6 +228,7 @@ All spawning of external processes (git, mvn, gradle) goes through **one module*
   20. JaCoCo XML `DOCTYPE` with an external DTD must never trigger a fetch or a parse failure
   21. churn window measured from the wall clock instead of the HEAD commit date (old fixture commits all counting 0)
   22. churn miscounting files with spaces, quotes or non-ASCII characters in their paths
+  23. a unit missing from churn silently defaulting to 0 commits (inputs must agree or rank fails)
 - All tests green before a task is reported complete.
 
 ## 10. Process rules for the agent
